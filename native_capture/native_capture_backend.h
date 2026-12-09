@@ -1,6 +1,7 @@
 #pragma once
 
 #include "native_common.h"
+#include "monitor_target.h"
 
 #include <d3d11.h>
 #include <windows.graphics.capture.h>
@@ -9,6 +10,7 @@
 namespace native_capture {
 
 struct NativeCaptureRuntime {
+    MonitorTarget target;
     ComPtr<ABI::Windows::Graphics::Capture::IGraphicsCaptureItem> item;
     ComPtr<ID3D11Device> device;
     ComPtr<ID3D11DeviceContext> context;
@@ -25,8 +27,7 @@ struct NativeCapturedFrame {
     UINT height = 0;
 };
 
-bool InitializePrimaryMonitorRuntime(bool diagnostic, NativeCaptureRuntime* runtime);
+bool InitializeMonitorRuntime(const MonitorTarget& target, bool diagnostic, NativeCaptureRuntime* runtime);
 bool CaptureFrame(NativeCaptureRuntime* runtime, bool diagnostic, NativeCapturedFrame* frame);
-bool CapturePrimaryMonitorFrame(bool diagnostic, NativeCapturedFrame* frame);
 
 }  // namespace native_capture

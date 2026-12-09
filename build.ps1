@@ -70,6 +70,7 @@ $exe = Join-Path $bin 'HdrSdrBrightness.exe'
 $captureOut = Join-Path $bin 'capture'
 $nativeCaptureBuild = Join-Path $root 'native_capture\build.ps1'
 $nativeEditorBuild = Join-Path $root 'native_editor\build.ps1'
+$sessionBootstrapBuild = Join-Path $root 'session_bootstrap\build.ps1'
 
 function Get-ProjectVersion {
     param(
@@ -266,6 +267,20 @@ $versionHeaderContent = @"
         & powershell -ExecutionPolicy Bypass -File $nativeEditorBuild -OutputDir $captureOut -Version $Version
         if ($LASTEXITCODE -ne 0) {
             exit $LASTEXITCODE
+        }
+    }
+
+    if ($Store) {
+        if (-not (Test-Path -LiteralPath $sessionBootstrapBuild)) {
+            throw "Missing Store SessionConnected bootstrap build: $sessionBootstrapBuild"
+        }
+        & powershell -ExecutionPolicy Bypass -File $sessionBootstrapBuild -OutputDir $bin
+        if ($LASTEXITCODE -ne 0) {
+            exit $LASTEXITCODE
+        }
+        $sessionBootstrapExe = Join-Path $bin 'HdrSdrBrightnessBootstrap.exe'
+        if (-not (Test-Path -LiteralPath $sessionBootstrapExe)) {
+            throw "Missing Store SessionConnected bootstrap executable: $sessionBootstrapExe"
         }
     }
 } finally {

@@ -204,4 +204,23 @@ $viewportExe = Join-Path $OutputDir 'preview_viewport_test.exe'
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 & $viewportExe
-exit $LASTEXITCODE
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+$geometryExe = Join-Path $OutputDir 'selection_geometry_test.exe'
+& $gpp (Join-Path $PSScriptRoot 'selection_geometry_test.cpp') -std=gnu++17 -O2 -static -o $geometryExe
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+& $geometryExe
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+$optionsExe = Join-Path $OutputDir 'editor_monitor_options_test.exe'
+& $gpp (Join-Path $PSScriptRoot 'editor_monitor_options_test.cpp') (Join-Path $root 'native_editor\editor_options.cpp') -std=gnu++17 -O2 -static -o $optionsExe -lshell32
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+& $optionsExe --select-file image.bmp
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+& $optionsExe --select-file image.bmp --monitor-device '\\.\DISPLAY2'
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+& $optionsExe --select-file image.bmp --monitor-device
+if ($LASTEXITCODE -ne 2) { throw 'Missing monitor device must fail.' }
+& $optionsExe --select-file image.bmp --monitor-device --output image.png
+if ($LASTEXITCODE -ne 2) { throw 'Missing monitor device must not consume an option.' }
+exit 0

@@ -34,6 +34,7 @@ bool ParseEditorOptions(EditorOptions* options, std::wstring* error) {
     int count = 0;
     LPWSTR* args = CommandLineToArgvW(GetCommandLineW(), &count);
     if (!args) return Fail(L"Could not parse the editor command line.", error);
+    bool invalidMonitor = false;
     for (int index = 1; index < count; ++index) {
         std::wstring name = args[index];
         if (name == L"--warmup") {
@@ -43,6 +44,12 @@ bool ParseEditorOptions(EditorOptions* options, std::wstring* error) {
             options->imagePath = args[++index];
         } else if (name == L"--output" && index + 1 < count) {
             options->outputPath = args[++index];
+        } else if (name == L"--monitor-device") {
+            if (index + 1 >= count || !args[index + 1][0] || args[index + 1][0] == L'-') {
+                invalidMonitor = true;
+            } else {
+                options->targetDeviceName = args[++index];
+            }
         } else if (name == L"--lang" && index + 1 < count) {
             options->language = _wtoi(args[++index]);
         } else if (name == L"--skip-initial-copy") {
@@ -53,6 +60,7 @@ bool ParseEditorOptions(EditorOptions* options, std::wstring* error) {
     }
     LocalFree(args);
 
+    if (invalidMonitor) return Fail(L"Missing --monitor-device display name.", error);
     if (!options->warmup && options->imagePath.empty()) {
         return Fail(L"Missing --select-file or --edit-file image path.", error);
     }

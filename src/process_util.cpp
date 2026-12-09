@@ -137,6 +137,7 @@ bool LaunchDetached(const std::wstring& commandLine, const std::wstring& working
     STARTUPINFOW si = {};
     PROCESS_INFORMATION pi = {};
     si.cb = sizeof(si);
+    si.dwFlags = STARTF_FORCEOFFFEEDBACK;
 
     std::vector<wchar_t> mutableCommand(commandLine.begin(), commandLine.end());
     mutableCommand.push_back(L'\0');
@@ -154,7 +155,7 @@ bool LaunchDetachedHidden(const std::wstring& commandLine, const std::wstring& w
     STARTUPINFOW si = {};
     PROCESS_INFORMATION pi = {};
     si.cb = sizeof(si);
-    si.dwFlags = STARTF_USESHOWWINDOW;
+    si.dwFlags = STARTF_USESHOWWINDOW | STARTF_FORCEOFFFEEDBACK;
     si.wShowWindow = SW_HIDE;
 
     std::vector<wchar_t> mutableCommand(commandLine.begin(), commandLine.end());

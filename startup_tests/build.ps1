@@ -27,4 +27,22 @@ $exe = Join-Path $outputDir 'startup_policy_test.exe'
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 & $exe
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+$bootstrapContractExe = Join-Path $outputDir 'session_bootstrap_contract_test.exe'
+& $gpp `
+    (Join-Path $PSScriptRoot 'session_bootstrap_contract_test.cpp') `
+    (Join-Path $root 'src\session_bootstrap_contract.cpp') `
+    -std=gnu++17 `
+    -O2 `
+    -Wall `
+    -Wextra `
+    -I (Join-Path $root 'src') `
+    -static `
+    -static-libgcc `
+    -static-libstdc++ `
+    -o $bootstrapContractExe
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+& $bootstrapContractExe
 exit $LASTEXITCODE

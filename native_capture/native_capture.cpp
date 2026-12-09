@@ -10,7 +10,7 @@ int main() {
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     Options options = ParseOptions();
     std::printf("HDR SDR Native Capture\n");
-    std::printf("Tone map: desktop, SDR white %.2f, SDR output white 1.00, HDR knee 0.55, HDR shoulder 5.00, exposure 0.75\n",
+    std::printf("Tone map: HDR-first, SDR white %.2f, float SDR encoded gain 0.906332, HDR max-channel shoulder with C1 join 1.00-1.10; BGRA SDR preserved\n",
                 options.sdrWhite);
 
     HRESULT hr = RoInitialize(RO_INIT_MULTITHREADED);

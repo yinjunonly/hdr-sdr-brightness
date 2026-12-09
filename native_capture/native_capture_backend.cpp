@@ -37,26 +37,44 @@ void DisableCaptureChrome(ABI::Windows::Graphics::Capture::IGraphicsCaptureSessi
     }
 }
 
-bool CreatePrimaryMonitorItem(ComPtr<ABI::Windows::Graphics::Capture::IGraphicsCaptureItem>* item) {
+bool CreateMonitorItem(HMONITOR monitor, ComPtr<ABI::Windows::Graphics::Capture::IGraphicsCaptureItem>* item) {
     HString itemClass(L"Windows.Graphics.Capture.GraphicsCaptureItem");
     ComPtr<IGraphicsCaptureItemInterop> interop;
     HRESULT hr = RoGetActivationFactory(itemClass.Get(), IID_IGraphicsCaptureItemInterop,
                                         reinterpret_cast<void**>(interop.Put()));
     if (!Check(hr, "RoGetActivationFactory(GraphicsCaptureItem)")) return false;
 
-    HMONITOR monitor = MonitorFromWindow(GetDesktopWindow(), MONITOR_DEFAULTTOPRIMARY);
     hr = interop->CreateForMonitor(monitor,
                                    IID___x_ABI_CWindows_CGraphics_CCapture_CIGraphicsCaptureItem,
                                    reinterpret_cast<void**>(item->Put()));
     return Check(hr, "IGraphicsCaptureItemInterop::CreateForMonitor") && *item;
 }
 
-bool CreateD3D(ComPtr<ID3D11Device>* device,
+bool CreateD3D(HMONITOR monitor, ComPtr<ID3D11Device>* device,
                ComPtr<ID3D11DeviceContext>* context,
                ComPtr<ABI::Windows::Graphics::DirectX::Direct3D11::IDirect3DDevice>* winrtDevice) {
+    // Create on the adapter driving the selected monitor, including multi-GPU desktops.
+    ComPtr<IDXGIFactory1> factory;
+    if (!Check(CreateDXGIFactory1(__uuidof(IDXGIFactory1), reinterpret_cast<void**>(factory.Put())), "CreateDXGIFactory1")) return false;
+    ComPtr<IDXGIAdapter1> selectedAdapter;
+    for (UINT index = 0; !selectedAdapter; ++index) {
+        ComPtr<IDXGIAdapter1> adapter;
+        if (factory->EnumAdapters1(index, adapter.Put()) == DXGI_ERROR_NOT_FOUND) break;
+        if (!adapter) return false;
+        for (UINT outputIndex = 0;; ++outputIndex) {
+            ComPtr<IDXGIOutput> output;
+            if (adapter->EnumOutputs(outputIndex, output.Put()) == DXGI_ERROR_NOT_FOUND) break;
+            if (!output) return false;
+            DXGI_OUTPUT_DESC description{};
+            if (SUCCEEDED(output->GetDesc(&description)) && description.Monitor == monitor) {
+                selectedAdapter.CopyFrom(adapter.Get()); break;
+            }
+        }
+    }
+    // Remote/virtual outputs may not be enumerated by DXGI; retain the original WGC device fallback.
     D3D_FEATURE_LEVEL requestedLevel = D3D_FEATURE_LEVEL_11_0;
     D3D_FEATURE_LEVEL actualLevel = D3D_FEATURE_LEVEL_11_0;
-    HRESULT hr = D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+    HRESULT hr = D3D11CreateDevice(selectedAdapter.Get(), selectedAdapter ? D3D_DRIVER_TYPE_UNKNOWN : D3D_DRIVER_TYPE_HARDWARE, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT,
                                    &requestedLevel, 1, D3D11_SDK_VERSION, device->Put(), &actualLevel, context->Put());
     if (!Check(hr, "D3D11CreateDevice")) return false;
 
@@ -76,7 +94,7 @@ bool CreateD3D(ComPtr<ID3D11Device>* device,
 bool CaptureOneFrame(ABI::Windows::Graphics::Capture::IGraphicsCaptureItem* item,
                      ABI::Windows::Graphics::DirectX::Direct3D11::IDirect3DDevice* winrtDevice,
                      ID3D11Texture2D** texture,
-                     bool diagnostic) {
+                     bool diagnostic, bool hdr) {
     ABI::Windows::Graphics::SizeInt32 size = {};
     HRESULT hr = item->get_Size(&size);
     if (!Check(hr, "GraphicsCaptureItem::get_Size")) return false;
@@ -90,7 +108,8 @@ bool CaptureOneFrame(ABI::Windows::Graphics::Capture::IGraphicsCaptureItem* item
 
     ComPtr<ABI::Windows::Graphics::Capture::IDirect3D11CaptureFramePool> pool;
     hr = poolStatics->CreateFreeThreaded(winrtDevice,
-        ABI::Windows::Graphics::DirectX::DirectXPixelFormat_R16G16B16A16Float,
+        hdr ? ABI::Windows::Graphics::DirectX::DirectXPixelFormat_R16G16B16A16Float
+            : ABI::Windows::Graphics::DirectX::DirectXPixelFormat_B8G8R8A8UIntNormalized,
         1,
         size,
         pool.Put());
@@ -134,15 +153,7 @@ bool CaptureOneFrame(ABI::Windows::Graphics::Capture::IGraphicsCaptureItem* item
 
 }  // namespace
 
-bool CapturePrimaryMonitorFrame(bool diagnostic, NativeCapturedFrame* frame) {
-    if (!frame) return false;
-
-    NativeCaptureRuntime runtime;
-    if (!InitializePrimaryMonitorRuntime(diagnostic, &runtime)) return false;
-    return CaptureFrame(&runtime, diagnostic, frame);
-}
-
-bool InitializePrimaryMonitorRuntime(bool diagnostic, NativeCaptureRuntime* runtime) {
+bool InitializeMonitorRuntime(const MonitorTarget& target, bool diagnostic, NativeCaptureRuntime* runtime) {
     if (!runtime) return false;
 
     runtime->item.Reset();
@@ -152,17 +163,28 @@ bool InitializePrimaryMonitorRuntime(bool diagnostic, NativeCaptureRuntime* runt
     runtime->width = 0;
     runtime->height = 0;
 
-    if (!CreatePrimaryMonitorItem(&runtime->item)) return false;
+    runtime->target = target;
+    if (!CreateMonitorItem(target.monitor, &runtime->item)) return false;
 
     ABI::Windows::Graphics::SizeInt32 itemSize = {};
     runtime->item->get_Size(&itemSize);
     runtime->width = static_cast<UINT>(itemSize.Width);
     runtime->height = static_cast<UINT>(itemSize.Height);
     if (diagnostic) {
-        std::printf("Selected primary monitor item: %d x %d\n", itemSize.Width, itemSize.Height);
+        std::printf("Selected target monitor item: %d x %d\n", itemSize.Width, itemSize.Height);
     }
 
-    return CreateD3D(&runtime->device, &runtime->context, &runtime->winrtDevice);
+    if (!CreateD3D(target.monitor, &runtime->device, &runtime->context, &runtime->winrtDevice)) {
+        // A partial prewarm must never look ready to the next same-target request.
+        runtime->item.Reset();
+        runtime->device.Reset();
+        runtime->context.Reset();
+        runtime->winrtDevice.Reset();
+        runtime->width = 0;
+        runtime->height = 0;
+        return false;
+    }
+    return true;
 }
 
 bool CaptureFrame(NativeCaptureRuntime* runtime, bool diagnostic, NativeCapturedFrame* frame) {
@@ -176,7 +198,7 @@ bool CaptureFrame(NativeCaptureRuntime* runtime, bool diagnostic, NativeCaptured
     frame->width = 0;
     frame->height = 0;
 
-    if (!CaptureOneFrame(runtime->item.Get(), runtime->winrtDevice.Get(), frame->texture.Put(), diagnostic)) return false;
+    if (!CaptureOneFrame(runtime->item.Get(), runtime->winrtDevice.Get(), frame->texture.Put(), diagnostic, runtime->target.hdr)) return false;
 
     D3D11_TEXTURE2D_DESC desc = {};
     frame->texture->GetDesc(&desc);

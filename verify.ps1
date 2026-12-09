@@ -50,6 +50,9 @@ Invoke-Checked 'First-run brightness initialization policy' {
 Invoke-Checked 'First-run brightness production wiring' {
     & (Join-Path $root 'brightness_tests\initial_brightness_wiring_test.ps1')
 }
+Invoke-Checked 'SessionConnected brightness runner wiring' {
+    & (Join-Path $root 'brightness_tests\session_brightness_runner_wiring_test.ps1')
+}
 Invoke-Checked 'Store startup policy unit tests' {
     & (Join-Path $root 'startup_tests\build.ps1')
 }
@@ -58,6 +61,9 @@ Invoke-Checked 'Store startup manifest safety' {
 }
 Invoke-Checked 'Startup persistence safety' {
     & (Join-Path $root 'startup_tests\store_fast_startup_wiring_test.ps1')
+}
+Invoke-Checked 'Store SessionConnected brightness bootstrap' {
+    & (Join-Path $root 'startup_tests\store_session_connected_wiring_test.ps1')
 }
 Invoke-Checked 'Per-Monitor V2 startup fallback' {
     & (Join-Path $root 'dpi_tests\build.ps1')

@@ -351,20 +351,6 @@ bool RegisterSelectionWindowClass(HINSTANCE instance) {
     return atom != 0 || GetLastError() == ERROR_CLASS_ALREADY_EXISTS;
 }
 
-RECT PrimaryMonitorRect() {
-    HMONITOR monitor = MonitorFromWindow(GetDesktopWindow(), MONITOR_DEFAULTTOPRIMARY);
-    MONITORINFO info{};
-    info.cbSize = sizeof(info);
-    if (GetMonitorInfoW(monitor, &info)) return info.rcMonitor;
-
-    RECT fallback{};
-    fallback.left = 0;
-    fallback.top = 0;
-    fallback.right = GetSystemMetrics(SM_CXSCREEN);
-    fallback.bottom = GetSystemMetrics(SM_CYSCREEN);
-    return fallback;
-}
-
 HBITMAP CreatePreviewBitmap(UINT width, UINT height, const BYTE* bgra) {
     if (width == 0 || height == 0 || !bgra) return nullptr;
 
@@ -398,14 +384,14 @@ void DeletePreviewBitmap(SelectionState* state) {
 
 }  // namespace
 
-bool SelectPrimaryMonitorRegion(UINT previewWidth, UINT previewHeight, const BYTE* previewBgra, RECT* region) {
+bool SelectMonitorRegion(const RECT& monitorBounds, UINT previewWidth, UINT previewHeight, const BYTE* previewBgra, RECT* region) {
     if (!region || previewWidth == 0 || previewHeight == 0 || !previewBgra) return false;
 
     HINSTANCE instance = GetModuleHandleW(nullptr);
     if (!RegisterSelectionWindowClass(instance)) return false;
 
     SelectionState state{};
-    state.monitorRect = PrimaryMonitorRect();
+    state.monitorRect = monitorBounds;
     int width = static_cast<int>(previewWidth);
     int height = static_cast<int>(previewHeight);
     if (width <= 0 || height <= 0) return false;

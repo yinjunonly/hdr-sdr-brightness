@@ -46,4 +46,22 @@ $conversionExe = Join-Path $outputDir 'sdr_brightness_conversion_test.exe'
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 & $conversionExe
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+$sessionPolicyExe = Join-Path $outputDir 'session_brightness_policy_test.exe'
+& $gpp `
+    (Join-Path $PSScriptRoot 'session_brightness_policy_test.cpp') `
+    (Join-Path $root 'src\session_brightness_policy.cpp') `
+    -std=gnu++17 `
+    -O2 `
+    -Wall `
+    -Wextra `
+    -I (Join-Path $root 'src') `
+    -static `
+    -static-libgcc `
+    -static-libstdc++ `
+    -o $sessionPolicyExe
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+& $sessionPolicyExe
 exit $LASTEXITCODE

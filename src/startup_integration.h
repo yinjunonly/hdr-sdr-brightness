@@ -6,6 +6,7 @@ namespace startup_integration {
 
 bool IsStoreStartupEnabled();
 bool SetStoreStartupEnabled(bool enabled);
+void ReconcileStoreSessionBrightnessStartup(bool enabled);
 bool TryReadStoreAppLicenseActive(bool* active);
 
 bool IsPortableStartupEnabled();

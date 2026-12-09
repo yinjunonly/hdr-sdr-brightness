@@ -4,6 +4,6 @@
 
 namespace native_capture {
 
-bool SelectPrimaryMonitorRegion(UINT previewWidth, UINT previewHeight, const BYTE* previewBgra, RECT* region);
+bool SelectMonitorRegion(const RECT& monitorBounds, UINT previewWidth, UINT previewHeight, const BYTE* previewBgra, RECT* region);
 
 }  // namespace native_capture

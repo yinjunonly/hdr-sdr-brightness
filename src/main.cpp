@@ -401,34 +401,6 @@ std::wstring ReplaceExtension(const std::wstring& path, const std::wstring& exte
     return capture_paths::ReplaceExtension(path, extension);
 }
 
-std::wstring CurrentSdrWhiteLevelCommandField() {
-    UINT32 level = g_lastKnownTargetLevel;
-    if (level == 0 && g_lastAppliedBrightness >= 0) {
-        level = BrightnessPercentToSdrLevel(g_lastAppliedBrightness);
-    }
-    return level > 0 ? IntText(static_cast<int>(level)) : L"";
-}
-
-std::wstring SdrWhiteArgumentFromLevel(UINT32 level) {
-    if (level == 0) return L"";
-    std::wstringstream ss;
-    ss << (level / 1000u) << L".";
-    UINT32 fraction = level % 1000u;
-    if (fraction < 100u) ss << L"0";
-    if (fraction < 10u) ss << L"0";
-    ss << fraction;
-    return ss.str();
-}
-
-std::wstring CurrentSdrWhiteCommandLineArgument() {
-    UINT32 level = g_lastKnownTargetLevel;
-    if (level == 0 && g_lastAppliedBrightness >= 0) {
-        level = BrightnessPercentToSdrLevel(g_lastAppliedBrightness);
-    }
-    std::wstring value = SdrWhiteArgumentFromLevel(level);
-    return value.empty() ? L"" : L" --sdr-white " + value;
-}
-
 void StartNativeCaptureHelperServer() {
     if (g_nativeCaptureServerStartAttempted) return;
 
@@ -508,16 +480,32 @@ static DWORD WINAPI RegionCaptureThread(LPVOID param) {
     return 0;
 }
 
+// Lock the target before helpers, editor closure or worker scheduling.
+std::wstring g_latestRegionDevice;
+std::wstring CaptureDeviceAtCursor() {
+    POINT point{};
+    if (!GetCursorPos(&point)) return L"";
+    HMONITOR monitor = MonitorFromPoint(point, MONITOR_DEFAULTTONULL);
+    MONITORINFOEXW info{};
+    info.cbSize = sizeof(info);
+    return monitor && GetMonitorInfoW(monitor, &info) ? info.szDevice : L"";
+}
+
 void StartRegionCapture(HWND owner, std::uint64_t generation) {
+    const std::wstring targetDevice = g_latestRegionDevice;
+    if (targetDevice.empty()) {
+        PostRegionCaptureResult(owner, generation, false, false, L"");
+        return;
+    }
     std::wstring regionPath = GetRegionEditCapturePath();
     std::wstring nativeCommand = fullscreen_capture::BuildCaptureFileCommand(
         regionPath,
         CurrentUiLanguage(),
-        CurrentSdrWhiteCommandLineArgument());
+        L"", targetDevice);
     std::wstring editCommand = fullscreen_capture::BuildEditorSelectCommand(
         regionPath,
         ReplaceExtension(regionPath, L".png"),
-        CurrentUiLanguage());
+        CurrentUiLanguage(), targetDevice);
     if (nativeCommand.empty() || editCommand.empty()) {
         PostRegionCaptureResult(owner, generation, false, true, L"");
         return;
@@ -530,7 +518,7 @@ void StartRegionCapture(HWND owner, std::uint64_t generation) {
         owner,
         fullscreen_capture::GetNativePipeName(),
         fullscreen_capture::BuildCaptureFilePipeCommand(
-            CurrentUiLanguage(), regionPath, CurrentSdrWhiteLevelCommandField()),
+            CurrentUiLanguage(), regionPath, L"", targetDevice),
         nativeCommand,
         editCommand
     };
@@ -544,6 +532,7 @@ void StartRegionCapture(HWND owner, std::uint64_t generation) {
 }
 
 void LaunchHdrScreenshotHelper(HWND owner) {
+    g_latestRegionDevice = CaptureDeviceAtCursor();
     editor_window_control::CloseAll();
     capture_request::RequestDecision request = g_regionCaptureRequests.Request();
     if (request.startCapture) {
@@ -641,7 +630,8 @@ static DWORD WINAPI FullscreenCaptureThread(LPVOID param) {
         }
     }
     if (!success && !args->nativeCommand.empty()) {
-        success = RunHiddenCommand(args->nativeCommand, 30000);
+        DWORD exitCode = 1;
+        success = RunHiddenCommandExitCode(args->nativeCommand, 30000, &exitCode) && exitCode == 0;
     }
     PostMessageW(args->mainWnd, kFullscreenDoneMessage, success ? 1 : 0, 0);
     delete args;
@@ -650,6 +640,11 @@ static DWORD WINAPI FullscreenCaptureThread(LPVOID param) {
 
 // 全屏截图：后台线程执行，完成后通过消息通知主窗口
 void LaunchHdrFullscreenCapture(HWND owner) {
+    const std::wstring targetDevice = CaptureDeviceAtCursor();
+    if (targetDevice.empty()) {
+        ShowTrayNotification(T(TxtMenuHdrScreenshot), T(TxtCaptureLaunchFailed), NotificationActionDefault);
+        return;
+    }
     (void)owner;
     g_regionCaptureRequests.Cancel();
     editor_window_control::CloseAll();
@@ -657,7 +652,7 @@ void LaunchHdrFullscreenCapture(HWND owner) {
     std::wstring nativeCommand = fullscreen_capture::BuildFullscreenCommand(
         g_lastFullscreenCapturePath,
         CurrentUiLanguage(),
-        CurrentSdrWhiteCommandLineArgument());
+        L"", targetDevice);
     if (nativeCommand.empty()) {
         ShowTrayNotification(T(TxtMenuHdrScreenshot), T(TxtCaptureHelperMissing), NotificationActionDefault);
         return;
@@ -669,7 +664,7 @@ void LaunchHdrFullscreenCapture(HWND owner) {
         fullscreen_capture::BuildFullscreenPipeCommand(
             CurrentUiLanguage(),
             g_lastFullscreenCapturePath,
-            CurrentSdrWhiteLevelCommandField()),
+            L"", targetDevice),
         nativeCommand,
         g_mainWindow
     };
@@ -734,12 +729,15 @@ bool TrySetStartupEnabled(bool enabled) {
 }
 
 static DWORD WINAPI StartupRepairThread(LPVOID) {
-    startup_integration::MigratePortableStartupIfNeeded(g_config.startWithWindows);
+    if (UseStoreStartupIntegration()) {
+        startup_integration::ReconcileStoreSessionBrightnessStartup(IsStartupEnabled());
+    } else {
+        startup_integration::MigratePortableStartupIfNeeded(g_config.startWithWindows);
+    }
     return 0;
 }
 
 void StartStartupRepairThread() {
-    if (UseStoreStartupIntegration()) return;
     HANDLE thread = CreateThread(NULL, 0, StartupRepairThread, NULL, 0, NULL);
     if (thread) CloseHandle(thread);
 }

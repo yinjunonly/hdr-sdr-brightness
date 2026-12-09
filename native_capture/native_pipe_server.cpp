@@ -39,6 +39,16 @@ float SdrWhiteFromLevel(int sdrWhiteLevel, float fallback) {
     return std::clamp(sdrWhiteLevel / 1000.0f, 0.1f, 10.0f);
 }
 
+// Old clients supplied only white. New clients lock a device and prefer that device's white.
+void SetRequestTargetAndWhite(const std::vector<std::wstring>& parts, size_t whiteIndex,
+                             const Options& serverOptions, CaptureRequest* request) {
+    const int whiteLevel = ParseInt(parts, whiteIndex);
+    request->sdrWhite = SdrWhiteFromLevel(whiteLevel, serverOptions.sdrWhite);
+    request->targetDeviceName = parts.size() > whiteIndex + 1 ? parts[whiteIndex + 1] : L"";
+    request->sdrWhiteOverride = request->targetDeviceName.empty() &&
+        (whiteLevel > 0 || serverOptions.sdrWhiteOverride);
+}
+
 bool ReadPipeLine(HANDLE pipe, std::wstring* line) {
     line->clear();
     wchar_t buffer[256] = {};
@@ -74,7 +84,7 @@ int HandlePipeCommand(const Options& serverOptions, NativeCaptureRuntime* runtim
 
     if (_wcsicmp(parts[0].c_str(), L"select-region") == 0) {
         CaptureRequest request;
-        request.sdrWhite = SdrWhiteFromLevel(ParseInt(parts, 2), serverOptions.sdrWhite);
+        SetRequestTargetAndWhite(parts, 2, serverOptions, &request);
         request.diagnostic = serverOptions.diagnostic;
         request.copyToClipboard = true;
         request.saveOutput = false;
@@ -83,7 +93,7 @@ int HandlePipeCommand(const Options& serverOptions, NativeCaptureRuntime* runtim
 
     if (_wcsicmp(parts[0].c_str(), L"capture-file") == 0) {
         CaptureRequest request;
-        request.sdrWhite = SdrWhiteFromLevel(ParseInt(parts, 3), serverOptions.sdrWhite);
+        SetRequestTargetAndWhite(parts, 3, serverOptions, &request);
         request.diagnostic = serverOptions.diagnostic;
         request.copyToClipboard = false;
         request.saveOutput = parts.size() > 2 && !parts[2].empty();
@@ -96,7 +106,7 @@ int HandlePipeCommand(const Options& serverOptions, NativeCaptureRuntime* runtim
     }
 
     CaptureRequest request;
-    request.sdrWhite = SdrWhiteFromLevel(ParseInt(parts, 3), serverOptions.sdrWhite);
+    SetRequestTargetAndWhite(parts, 3, serverOptions, &request);
     request.diagnostic = serverOptions.diagnostic;
     request.copyToClipboard = true;
     request.saveOutput = parts.size() > 2 && !parts[2].empty();
@@ -137,8 +147,10 @@ int RunPipeServer(const Options& options) {
     std::wstring pipePath = PipePath(options.pipeName);
     StartParentMonitor(options.parentPid);
     NativeCaptureRuntime runtime;
-    if (!InitializePrimaryMonitorRuntime(options.diagnostic, &runtime)) {
-        return 8;
+    // Opportunistic prewarm: every request still revalidates/rebinds its explicit target.
+    MonitorTarget warmTarget;
+    if (ResolveMonitorTarget(options.targetDeviceName, &warmTarget)) {
+        InitializeMonitorRuntime(warmTarget, options.diagnostic, &runtime);
     }
 
     for (;;) {

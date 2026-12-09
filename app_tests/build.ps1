@@ -15,6 +15,26 @@ New-Item -ItemType Directory -Force -Path $outputDir | Out-Null
 $exe = Join-Path $outputDir 'night_mode_cache_test.exe'
 $watcherExe = Join-Path $outputDir 'registry_watcher_null_target_test.exe'
 $storeBridgeExe = Join-Path $outputDir 'store_registry_event_bridge_test.exe'
+$processLaunchExe = Join-Path $outputDir 'process_launch_feedback_test.exe'
+
+& $gpp (Join-Path $PSScriptRoot 'process_launch_feedback_test.cpp') `
+    -std=gnu++17 `
+    -O2 `
+    -Wall `
+    -Wextra `
+    -static `
+    -static-libgcc `
+    -static-libstdc++ `
+    -s `
+    -o $processLaunchExe
+if ($LASTEXITCODE -ne 0) {
+    exit $LASTEXITCODE
+}
+
+& $processLaunchExe
+if ($LASTEXITCODE -ne 0) {
+    exit $LASTEXITCODE
+}
 
 & $gpp (Join-Path $PSScriptRoot 'night_mode_cache_test.cpp') `
     (Join-Path $root 'src\night_mode.cpp') `

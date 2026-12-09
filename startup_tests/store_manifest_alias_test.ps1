@@ -23,4 +23,4 @@ if ($alias) {
     throw "FAIL: Store manifest must not register the fast-startup execution alias: $($alias.Alias)"
 }
 
-Write-Output 'PASS: Store manifest uses only the Windows-managed startup task.'
+Write-Output 'PASS: Store manifest retains the Windows-managed startup task and no execution alias.'

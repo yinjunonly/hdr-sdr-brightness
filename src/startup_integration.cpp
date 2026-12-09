@@ -4,6 +4,7 @@
 #include "startup_integration.h"
 
 #include <objbase.h>
+#include <cstring>
 #include <cwchar>
 #include <string>
 #include <vector>
@@ -23,6 +24,8 @@ const wchar_t kRunKey[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 const wchar_t kStartupTaskName[] = L"HdrSdrBrightness";
 #endif
 const wchar_t kStoreStartupTaskId[] = L"HdrSdrBrightnessStartup";
+const wchar_t kStoreSessionBootstrapExe[] = L"HdrSdrBrightnessBootstrap.exe";
+
 
 enum StoreStartupTaskState {
     StoreStartupTaskDisabled = 0,
@@ -565,7 +568,25 @@ bool IsStoreStartupEnabled() {
 
 bool SetStoreStartupEnabled(bool enabled) {
     StoreStartupBackend backend;
-    return store_startup_policy::SetEnabled(backend, enabled);
+    bool standardOk = store_startup_policy::SetEnabled(backend, enabled);
+    ReconcileStoreSessionBrightnessStartup(enabled && standardOk);
+    return standardOk;
+}
+
+void ReconcileStoreSessionBrightnessStartup(bool enabled) {
+#ifdef HSB_STORE_BUILD
+    std::wstring executable =
+        JoinPath(DirectoryFromPath(GetExePath()), kStoreSessionBootstrapExe);
+    if (!FileExists(executable)) {
+        return;
+    }
+    std::wstring command = QuotePath(executable) +
+                           (enabled ? L" --register" : L" --unregister");
+    DWORD exitCode = 0xffffffff;
+    bool ran = RunHiddenCommandExitCode(command, 5000, &exitCode);
+#else
+    (void)enabled;
+#endif
 }
 
 bool TryReadStoreAppLicenseActive(bool* active) {

@@ -16,69 +16,95 @@ namespace {
 class ToneMapLookup {
 public:
     explicit ToneMapLookup(float sdrWhite)
-        : sdrWhite_(std::clamp(sdrWhite, 0.1f, 10.0f)) {
-        for (size_t i = 0; i < srgb_.size(); ++i) {
-            srgb_[i] = ToByte(LinearToSrgb(i / static_cast<float>(srgb_.size() - 1)));
+        : sdrWhite_(std::clamp(sdrWhite, 0.1f, 10.0f)), tables_(SharedTables()) {}
+    BYTE ToSrgbByte(float value, float gain) const {
+        float encoded = Encode(value) * gain;
+        return static_cast<BYTE>(std::clamp(encoded, 0.0f, 1.0f) * 255.0f + 0.5f);
+    }
+
+    float MapGain(float maximum) const {
+        if (maximum <= 1.0f) return sdrGain_;
+        if (maximum >= maxLuminance_) {
+            return tables_.highlightMaximum / Encode(maximum);
         }
-
-        for (size_t i = 0; i < luminance_.size(); ++i) {
-            float value = i * maxLuminance_ / static_cast<float>(luminance_.size() - 1);
-            luminance_[i] = ToneMapDesktop(value);
-        }
+        return Interpolate(tables_.highlightGain, (maximum - 1.0f) / (maxLuminance_ - 1.0f));
     }
 
-    BYTE ToSrgbByte(float value) const {
-        if (value <= 0.0f) return 0;
-        if (value >= 1.0f) return 255;
-        int index = static_cast<int>(value * static_cast<float>(srgb_.size() - 1) + 0.5f);
-        return srgb_[std::clamp(index, 0, static_cast<int>(srgb_.size() - 1))];
-    }
-
-    float MapLuminance(float value) const {
-        if (value <= 0.0f) return 0.0f;
-        if (value >= maxLuminance_) return luminance_.back();
-        int index = static_cast<int>(value * static_cast<float>(luminance_.size() - 1) / maxLuminance_ + 0.5f);
-        return luminance_[std::clamp(index, 0, static_cast<int>(luminance_.size() - 1))];
-    }
-
-    float Exposure() const { return exposure_; }
+    float SdrWhite() const { return sdrWhite_; }
 
 private:
-    static BYTE ToByte(float value) {
-        value = std::clamp(value, 0.0f, 1.0f);
-        return static_cast<BYTE>(value * 255.0f + 0.5f);
+    template <size_t N>
+    static float Interpolate(const std::array<float, N>& values, float position) {
+        float index = std::clamp(position, 0.0f, 1.0f) * static_cast<float>(N - 1);
+        size_t lower = static_cast<size_t>(index);
+        size_t upper = std::min(lower + 1, N - 1);
+        return values[lower] + (values[upper] - values[lower]) * (index - lower);
     }
 
     static float LinearToSrgb(float value) {
-        value = std::clamp(value, 0.0f, 1.0f);
+        value = std::max(value, 0.0f);
         return value <= 0.0031308f
                    ? value * 12.92f
                    : 1.055f * std::pow(value, 1.0f / 2.4f) - 0.055f;
     }
 
-    float ToneMapDesktop(float value) const {
-        constexpr float sdrOutputWhite = 1.0f;
-        constexpr float hdrKnee = 0.55f;
-        constexpr float hdrShoulder = 5.0f;
-
-        float kneeStart = std::clamp(sdrWhite_ * hdrKnee, 0.0f, sdrWhite_);
-        float kneeOutput = kneeStart / sdrWhite_ * sdrOutputWhite;
-        if (value <= kneeStart) {
-            return std::clamp(value / sdrWhite_ * sdrOutputWhite, 0.0f, 1.0f);
+    float Encode(float value) const {
+        if (value <= 0.0f) return 0.0f;
+        if (value <= 1.0f) return Interpolate(tables_.srgb, value);
+        if (value <= maxEncoding_) {
+            return Interpolate(tables_.hdrEncoding, (value - 1.0f) / (maxEncoding_ - 1.0f));
         }
+        // Only extreme out-of-range highlights use a per-pixel transfer function.
+        return LinearToSrgb(value);
+    }
 
-        float over = (value - kneeStart) / hdrShoulder;
-        float highlight = 1.0f - std::exp(-std::max(0.0f, over));
-        return std::clamp(kneeOutput + (1.0f - kneeOutput) * highlight, 0.0f, 1.0f);
+    static float HighlightOutput(float value) {
+        float over = value - knee_;
+        float mapped = knee_ + (1.0f - knee_) * over / (over + 1.0f - knee_);
+        float output = LinearToSrgb(mapped);
+        if (value > 1.0f && value < 1.1f) {
+            float distance = value - 1.0f;
+            float remaining = 1.0f - distance / 0.1f;
+            output += joinSlope_ * distance * remaining * remaining;
+        }
+        return output;
     }
 
     static constexpr float maxLuminance_ = 16.0f;
-    static constexpr float exposure_ = 0.75f;
-    float sdrWhite_;
-    std::array<BYTE, 4096> srgb_{};
-    std::array<float, 8192> luminance_{};
-};
+    static constexpr float maxEncoding_ = 128.0f;
+    static constexpr float knee_ = 0.60f;
+    // sRGB(0.8): SDR pixels share one encoded-space gain, including AA edges.
+    static constexpr float sdrGain_ = 0.9063317533f;
+    // Matches the SDR derivative at x=1 while retaining the old curve at x>=1.1.
+    static constexpr float joinSlope_ = 0.2732349279f;
+    struct Tables {
+        std::array<float, 4096> srgb{};
+        std::array<float, 8192> hdrEncoding{};
+        std::array<float, 8192> highlightGain{};
+        float highlightMaximum = 0.0f;
 
+        Tables() {
+            for (size_t i = 0; i < srgb.size(); ++i) {
+                srgb[i] = LinearToSrgb(i / static_cast<float>(srgb.size() - 1));
+            }
+            for (size_t i = 0; i < hdrEncoding.size(); ++i) {
+                float position = i / static_cast<float>(hdrEncoding.size() - 1);
+                hdrEncoding[i] = LinearToSrgb(1.0f + position * (maxEncoding_ - 1.0f));
+                float value = 1.0f + position * (maxLuminance_ - 1.0f);
+                highlightGain[i] = HighlightOutput(value) / LinearToSrgb(value);
+            }
+            highlightMaximum = HighlightOutput(maxLuminance_);
+        }
+    };
+
+    static const Tables& SharedTables() {
+        static const Tables tables;
+        return tables;
+    }
+
+    float sdrWhite_;
+    const Tables& tables_;
+};
 float HalfToFloat(USHORT value) {
     UINT sign = (value >> 15) & 0x1;
     UINT exponent = (value >> 10) & 0x1f;
@@ -307,22 +333,22 @@ ToneMappedBitmap ReadbackAndToneMap(ID3D11Device* device,
                 if (diagnostic && y % stepY == 0 && x % stepX == 0) {
                     localStats.Add(r, g, b);
                 }
-
-                r = std::max(0.0f, r * toneMap.Exposure());
-                g = std::max(0.0f, g * toneMap.Exposure());
-                b = std::max(0.0f, b * toneMap.Exposure());
-                float luminance = 0.2126f * r + 0.7152f * g + 0.0722f * b;
-
-                BYTE* target = targetRow + x * 4;
-                if (luminance <= 0.000001f) {
-                    target[0] = target[1] = target[2] = 0;
-                } else {
-                    float mappedLuminance = toneMap.MapLuminance(luminance);
-                    float scale = mappedLuminance / luminance;
-                    target[2] = toneMap.ToSrgbByte(r * scale);
-                    target[1] = toneMap.ToSrgbByte(g * scale);
-                    target[0] = toneMap.ToSrgbByte(b * scale);
+                if (desc.Format == DXGI_FORMAT_B8G8R8A8_UNORM ||
+                    desc.Format == DXGI_FORMAT_B8G8R8A8_UNORM_SRGB) {
+                    std::memcpy(targetRow + x * 4, sourceRow + x * 4, 3);
+                    targetRow[x * 4 + 3] = 255;
+                    continue;
                 }
+
+                r = std::max(0.0f, r / toneMap.SdrWhite());
+                g = std::max(0.0f, g / toneMap.SdrWhite());
+                b = std::max(0.0f, b / toneMap.SdrWhite());
+                float maximum = std::max(r, std::max(g, b));
+                float gain = toneMap.MapGain(maximum);
+                BYTE* target = targetRow + x * 4;
+                target[2] = toneMap.ToSrgbByte(r, gain);
+                target[1] = toneMap.ToSrgbByte(g, gain);
+                target[0] = toneMap.ToSrgbByte(b, gain);
                 target[3] = 255;
             }
         }

@@ -9,8 +9,10 @@ namespace native_capture {
 struct NativeCaptureRuntime;
 
 struct CaptureRequest {
+    std::wstring targetDeviceName;
     std::wstring outputPath = L"native-capture.bmp";
     float sdrWhite = 3.5f;
+    bool sdrWhiteOverride = false;
     bool diagnostic = false;
     bool copyToClipboard = false;
     bool saveOutput = true;

@@ -34,7 +34,10 @@ Options ParseOptions() {
             options.outputPath = argv[++i];
             options.saveOutput = true;
             options.outputSpecified = true;
+        } else if (lstrcmpiW(argv[i], L"--monitor-device") == 0 && i + 1 < argc) {
+            options.targetDeviceName = argv[++i];
         } else if (lstrcmpiW(argv[i], L"--sdr-white") == 0 && i + 1 < argc) {
+            options.sdrWhiteOverride = true;
             options.sdrWhite = std::clamp(static_cast<float>(_wtof(argv[++i])), 0.1f, 10.0f);
         } else if (lstrcmpiW(argv[i], L"--diagnostic") == 0) {
             options.diagnostic = true;

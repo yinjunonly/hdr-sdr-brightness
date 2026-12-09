@@ -1,6 +1,7 @@
 param(
     [Parameter(Mandatory = $true)]
     [string]$Version,
+    [string]$PackageVersion,
     [switch]$Clean,
     [switch]$AllowDirtySource,
     [switch]$SkipBuild,
@@ -19,6 +20,7 @@ $store = Join-Path $root 'store'
 $buildRoot = Join-Path $obj 'msix\build'
 $payloadRoot = if ($SkipBuild) { $bin } else { $buildRoot }
 $exe = Join-Path $payloadRoot 'HdrSdrBrightness.exe'
+$sessionBootstrapExe = Join-Path $payloadRoot 'HdrSdrBrightnessBootstrap.exe'
 $captureDir = Join-Path $payloadRoot 'capture'
 $manifestTemplate = Join-Path $store 'AppxManifest.xml.in'
 $packageRoot = Join-Path $obj 'msix\package'
@@ -27,6 +29,10 @@ $uploadRoot = Join-Path $obj 'msix\upload'
 
 if ($Version -notmatch '^\d+\.\d+\.\d+$') {
     throw "Version must use MAJOR.MINOR.PATCH, for example 1.0.6"
+}
+if (-not [string]::IsNullOrWhiteSpace($PackageVersion) -and
+    $PackageVersion -notmatch '^\d+\.\d+\.\d+\.\d+$') {
+    throw "PackageVersion must use MAJOR.MINOR.PATCH.REVISION, for example 1.1.5.3"
 }
 
 & (Join-Path $root 'release-preflight.ps1') -AllowDirtySource:$AllowDirtySource
@@ -125,7 +131,11 @@ function New-ResizedPng {
     }
 }
 
-$msixVersion = Convert-ToMsixVersion -Value $Version
+$msixVersion = if ([string]::IsNullOrWhiteSpace($PackageVersion)) {
+    Convert-ToMsixVersion -Value $Version
+} else {
+    $PackageVersion
+}
 $makeappx = Find-WindowsSdkTool -Name 'makeappx.exe' -RequestedPath $MakeAppxPath
 
 if (-not $SkipBuild) {
@@ -148,6 +158,9 @@ if (-not $SkipBuild) {
 if (-not (Test-Path -LiteralPath $exe)) {
     throw "Missing executable: $exe"
 }
+if (-not (Test-Path -LiteralPath $sessionBootstrapExe)) {
+    throw "Missing SessionConnected bootstrap executable: $sessionBootstrapExe"
+}
 if (-not (Test-Path -LiteralPath (Join-Path $captureDir 'HdrSdrNativeCapture.exe'))) {
     throw "Missing native capture helper: $captureDir"
 }
@@ -166,6 +179,7 @@ if (Test-Path -LiteralPath $packageRoot) {
 New-Item -ItemType Directory -Force -Path $packageRoot, $assetsRoot | Out-Null
 
 Copy-Item -LiteralPath $exe -Destination (Join-Path $packageRoot 'HdrSdrBrightness.exe')
+Copy-Item -LiteralPath $sessionBootstrapExe -Destination (Join-Path $packageRoot 'HdrSdrBrightnessBootstrap.exe')
 Copy-Item -LiteralPath $captureDir -Destination (Join-Path $packageRoot 'capture') -Recurse
 Copy-Item -LiteralPath (Join-Path $root 'LICENSE') -Destination (Join-Path $packageRoot 'LICENSE.txt')
 

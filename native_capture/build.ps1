@@ -48,6 +48,7 @@ $sources = @(
     'bmp_output.cpp',
     'clipboard_output.cpp',
     'native_capture_backend.cpp',
+    'monitor_target.cpp',
     'native_pipe_server.cpp',
     'selection_overlay.cpp',
     'tone_map.cpp'

@@ -9,6 +9,7 @@ struct EditorOptions {
     bool selectMode = false;
     std::wstring imagePath;
     std::wstring outputPath;
+    std::wstring targetDeviceName;
     int language = 2;
     bool skipInitialCopy = false;
     bool allowWindowCaptureForTests = false;

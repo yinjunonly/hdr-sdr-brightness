@@ -1,4 +1,5 @@
 #include "region_selection.h"
+#include "selection_geometry.h"
 
 #include "editor_clipboard.h"
 #include "dib_surface.h"
@@ -751,6 +752,15 @@ LRESULT CALLBACK RegionWndProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lP
         EndPaint(hwnd, &paint);
         return 0;
     }
+    case WM_DISPLAYCHANGE:
+    case WM_DPICHANGED:
+        // Frozen physical pixels no longer describe the desktop after a topology
+        // or scale change. Cancel instead of moving/resizing a stale selection.
+        if (state && !state->options.targetDeviceName.empty()) {
+            DestroyWindow(hwnd);
+            return 0;
+        }
+        break;
     case WM_ERASEBKGND:
         return 1;
     case WM_CANCELMODE:
@@ -786,6 +796,22 @@ bool RegisterRegionClass(HINSTANCE instance) {
     return atom != 0 || GetLastError() == ERROR_CLASS_ALREADY_EXISTS;
 }
 
+struct TargetMonitorSearch {
+    const std::wstring* name;
+    RECT rect{};
+    bool found = false;
+};
+BOOL CALLBACK FindTargetMonitor(HMONITOR monitor, HDC, LPRECT, LPARAM parameter) {
+    auto* search = reinterpret_cast<TargetMonitorSearch*>(parameter);
+    MONITORINFOEXW info{};
+    info.cbSize = sizeof(info);
+    if (GetMonitorInfoW(monitor, &info) && *search->name == info.szDevice) {
+        search->rect = info.rcMonitor;
+        search->found = true;
+        return FALSE;
+    }
+    return TRUE;
+}
 RECT PrimaryMonitorRect() {
     HMONITOR monitor = MonitorFromWindow(GetDesktopWindow(), MONITOR_DEFAULTTOPRIMARY);
     MONITORINFO info{};
@@ -804,6 +830,13 @@ int ShowRegionSelectionWindow(HINSTANCE instance,
     UINT imageHeight = image.height;
     RegionState state(options, std::move(image));
     RECT monitor = PrimaryMonitorRect();
+    if (!options.targetDeviceName.empty()) {
+        TargetMonitorSearch search{&options.targetDeviceName};
+        EnumDisplayMonitors(nullptr, nullptr, FindTargetMonitor, reinterpret_cast<LPARAM>(&search));
+        // Never show stale pixels on another display or stretch the screenshot.
+        if (!search.found || !SelectionGeometryMatches(search.rect, imageWidth, imageHeight)) return 8;
+        monitor = search.rect;
+    }
     int width = static_cast<int>(imageWidth);
     int height = static_cast<int>(imageHeight);
     HWND hwnd = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
@@ -820,6 +853,7 @@ int ShowRegionSelectionWindow(HINSTANCE instance,
                                 &state);
     if (!hwnd) return 8;
     if (!options.allowWindowCaptureForTests) SetWindowDisplayAffinity(hwnd, 0x00000011);
+    SetCursor(LoadCursorW(nullptr, IDC_CROSS));
     ShowWindow(hwnd, SW_SHOW);
     UpdateWindow(hwnd);
     SetForegroundWindow(hwnd);
